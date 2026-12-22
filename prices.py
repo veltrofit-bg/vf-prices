@@ -60,10 +60,18 @@ def read(z):
  return {k:round(statistics.median(v),2) for k,v in out.items() if len(v)>=3}
 assert match("Овесени ядки 500 г")=="овес" and not match("Овесени ядки 200 г")
 assert match("Банани 1 кг")=="банан" and not match("Сок ябълки 1 л")
+def download(day):
+ host="https://www.kolkostruva.bg"
+ req=urllib.request.Request(host+"/opendata_files/"+day+".zip",headers={"User-Agent":"VELTROFIT-PriceMonitor/1.0 (+https://github.com/veltrofit-bg/vf-prices)","Accept":"application/zip, application/octet-stream, */*"})
+ try:return urllib.request.urlopen(req,timeout=90)
+ except urllib.error.HTTPError as e:
+  print("Download status",e.code,e.headers.get("Content-Type"),e.headers.get("Server"))
+  if e.code==403:raise SystemExit("Public archive unavailable to this runner")
+  raise
 for delay in (1,2,3):
  day=(now-datetime.timedelta(days=delay)).isoformat()
  try:
-  with urllib.request.urlopen("https://kolkostruva.bg/opendata_files/"+day+".zip",timeout=90) as r,tempfile.TemporaryFile() as tmp:
+  with download(day) as r,tempfile.TemporaryFile() as tmp:
    while chunk:=r.read(1048576):
     tmp.write(chunk)
     if tmp.tell()>500_000_000:raise ValueError("size")

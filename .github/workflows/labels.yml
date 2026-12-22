@@ -1,0 +1,43 @@
+name: Inspect public food labels
+on:
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/labels.yml']
+permissions: {}
+jobs:
+  labels:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - run: |
+          python3 - <<'PY'
+          import csv, io, re, urllib.request, datetime, zipfile, tempfile, collections
+          from zoneinfo import ZoneInfo
+          day=datetime.datetime.now(ZoneInfo("Europe/Sofia")).date()-datetime.timedelta(days=1)
+          patterns=r'пилеш|пил\.|телеш|свинск|пуеш|сьомг|скумри|пъстърв|тон |хек |треска|лаврак|ципур|кисело мл|прясно мл|извара|сирене|кашкавал|скир|котидж|масло |ядки|орех|тофу|соев|спагети|макарони|фасул|боб |нахут|ръжен|тиквич|спанак|зеле |портокал|ягоди|авокадо|оризовк|киви|грозде'
+          by=collections.defaultdict(collections.Counter)
+          seen=set()
+          req=urllib.request.Request(f'https://www.kolkostruva.bg/opendata_files/{day}.zip',headers={'User-Agent':'VELTROFIT-PriceMonitor/1.0 (+https://github.com/veltrofit-bg/vf-prices)'})
+          with urllib.request.urlopen(req,timeout=90) as r,tempfile.TemporaryFile() as tmp:
+           while chunk:=r.read(1048576):
+            tmp.write(chunk)
+            if tmp.tell()>500000000:raise ValueError()
+           with zipfile.ZipFile(tmp) as z:
+            for f in z.infolist():
+             if not f.filename.lower().endswith('.csv'):continue
+             with z.open(f) as raw:
+              for row in csv.reader(io.TextIOWrapper(raw,encoding="utf-8-sig")):
+               if len(row)!=7:continue
+               name=row[2].lower().strip()
+               if name in seen:continue
+               seen.add(name)
+               m=re.search(patterns,name)
+               if m and not re.search('пюре|сос|бискв|салам|шоколад|крем|бульон|кърп|орехите|вафл|кроасан|баница|сандвич|мокри|паста за|куче|котка',name):by[m.group()][(row[4],name[:65],row[5])]+=1
+          for k,vs in by.items():
+           print("Sample",k,len(vs),list(vs)[:6])
+          try:
+           with urllib.request.urlopen("https://veltrofit-8568f.web.app/catalog.js",timeout=10) as r:
+            data=r.read(150000).decode()
+            print("Catalog labels",repr(re.findall(r"""\[\s*['"]([^'"\n]+)['"]\s*,\s*\d""",data)[:240]))
+          except OSError:print('Catalog labels unavailable')
+          PY

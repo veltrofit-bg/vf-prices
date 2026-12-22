@@ -41,6 +41,40 @@ def match(name):
  for k,pat,size,bulk in rules:
   if size!=g or (k in ("олио","зехтин"))!=(u in ("мл","ml","л","l")):continue
   if pat.search(n) and (not bulk or pat.match(n)):return k
+from functools import lru_cache
+groups={
+ "16":"пилешко филе:филе|гърди","17":"пилешки бут:бут","18":"свинска плешка:плешк","19":"свински бут:бут","21":"свински врат:врат","22":"свинско за готвене:готвене",
+ "29":"скумрия:скумрия;пъстърва:пъстърва;лаврак:лаврак;ципура:ципура;шаран:шаран;хек филе:хек.*филе|филе.*хек;сьомга филе:сьомга.*филе|филе.*сьомга",
+ "6":r"прясно мляко 1.5%:1[.,]5\s*%;прясно мляко 3.6%:3[.,]6\s*%;прясно мляко 3.5%:3[.,]5\s*%",
+ "7":r"кисело мляко 3.6%:3[.,]6\s*%;кисело мляко 2%:(?<![\d.,])2([.,]0)?\s*%;кисело мляко 0.1%:0[.,]1\s*%",
+ "9":"краве сирене:крав;овче сирене:овче","11":"кашкавал:кашкавал","13":"извара:извара;котидж:котидж|cottage",
+ "3":"ръжен хляб:ръжен;типов хляб:типов;бял хляб:бял","33":"боб:боб|фасул","36":"макарони:макарони","37":"спагети:спагети",
+ "51":"портокал:^портокал","57":r"зеле:^зеле\b"}
+groups["30"]=groups["29"];groups["14"]=groups["13"]
+patterns={c:[(k,re.compile(p)) for k,p in (s.split(":") for s in spec.split(";"))] for c,spec in groups.items()}
+@lru_cache(maxsize=60000)
+def extra(c,name):
+ if c not in patterns:return
+ n=name.lower().strip()
+ if re.search(r"марин|пушен|паниран|сушен|колбас|смес|имитира|слайс|безлакт|био|козе|сьомгов|консерв|пакет от|\d\s*[xх*+]\s*\d|зелен боб|кисело зеле|сок|с кост|с кокал|пържола от бут",n):return
+ if c in ("6","7") and not re.search("мл|йогурт",n):return
+ if c in ("29","30") and "филе" in n and not re.search("сьомга|хек",n):return
+ hits=unit.findall(n)
+ bulk=False
+ if re.search(r"(?<![а-яa-z])(?:кг|kg)\b",n) and (not hits or re.search(r"\d+-\d+ *кг$",n)):
+  if c not in ("16","17","18","19","21","22","29","30","9","11","13","14","51","57"):return
+  g=1000;bulk=True
+ elif len(hits)==1:
+  v,u=hits[0]
+  if (c=="6")!=(u in ("мл","ml","л","l")):return
+  g=round(float(v.replace(",","."))*(1000 if u in ("кг","kg","л","l") else 1),3)
+  if g not in (100,125,150,180,200,250,300,350,375,400,450,500,600,650,700,750,800,900,1000):return
+ else:return
+ for k,p in patterns[c]:
+  if p.search(n):return (k,int(g),bulk)
+assert not extra("30","сьомгова пъстърва кг")
+assert not extra("27","колбас телешки 400г")
+assert extra("7","кисело мляко 3,6% 400г")[1]==400
 def read(z):
  shown=0
  out=defaultdict(list)
@@ -62,11 +96,19 @@ def read(z):
     if len(row)!=7 or not re.fullmatch(r"\d+(?:\.\d{1,2})?",row[5]):continue
     v=float(row[5])
     if not .1<=v<=45:continue
+    a=extra(row[4].strip(),row[2])
+    if a and .35<=v*1000/a[1]<=50:prices[a].add((row[3],v))
     k=match(row[2])
     if k:prices[k].add((row[3],v))
   for k,vals in prices.items():out[k].append(statistics.median(v for _,v in vals))
- print("Coverage",[(k,len(v)) for k,v in out.items()])
- return {k:round(statistics.median(v),2) for k,v in out.items() if len(v)>=3}
+ packs={}
+ for key,vals in out.items():
+  if isinstance(key,str):continue
+  k,g,b=key
+  if len(vals)>=3 and len(vals)>packs.get(k,{}).get("sources",0):
+   packs[k]=dict(g=g,p=round(statistics.median(vals),2),bulk=b,sources=len(vals))
+ print("Extras",packs)
+ return {k:round(statistics.median(v),2) for k,v in out.items() if isinstance(k,str) and len(v)>=3},packs
 assert match("Овесени ядки 500 г")=="овес" and not match("Овесени ядки 200 г")
 assert match("Банани 1 кг")=="банан" and not match("Сок ябълки 1 л")
 def download(day):
@@ -89,12 +131,12 @@ for delay in (1,2,3):
    while chunk:=r.read(1048576):
     tmp.write(chunk)
     if tmp.tell()>500_000_000:raise ValueError("size")
-   with zipfile.ZipFile(tmp) as z:data=read(z)
+   with zipfile.ZipFile(tmp) as z:data,packs=read(z)
   print("Matched:",day,sorted(data.items()))
   if len(data)<3:continue
   previous=pathlib.Path("prices.json")
   if previous.exists() and json.loads(previous.read_text(encoding="utf8"))["day"]>day:raise SystemExit("Newer data exists")
-  pathlib.Path("prices.json").write_text(json.dumps(dict(day=day,eur=data),ensure_ascii=False,sort_keys=True),encoding="utf8")
+  pathlib.Path("prices.json").write_text(json.dumps(dict(day=day,eur=data,packs=packs),ensure_ascii=False,sort_keys=True),encoding="utf8")
   break
  except (OSError,ValueError,csv.Error,zipfile.BadZipFile) as e:print("Error:",day,type(e).__name__,getattr(e,"code",""))
 else:raise SystemExit("No validated prices. Keep previous file.")

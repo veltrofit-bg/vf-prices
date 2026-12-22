@@ -24,6 +24,8 @@ rules=[
 rules=[(k,re.compile(r"(?<![а-яa-z])(?:"+pat+r")(?![а-яa-z])"),g,b) for k,pat,g,b in rules]
 reject=re.compile(r"сок|смути|сушен|консерв|маринов|буркан|пюре|кетчуп|сос|паста|шоколад|десерт|бискв|чипс|аромат|напитка|нектар|микс|салат|пълнен|компот|плодово|ванилия|ягодов|протеинов бар|с вкус|разтворим|[0-9]\s*[хx*]")
 unit=re.compile(r"(\d+(?:[.,]\d+)?)\s*(кг|kg|грам|гр|г|g|мл|ml|л|l)(?![а-яa-z])")
+from functools import lru_cache
+@lru_cache(maxsize=90000)
 def match(name):
  n=" ".join(name.lower().split())
  if reject.search(n):return
@@ -35,6 +37,7 @@ def match(name):
   if pat.search(n) and (not bulk or pat.match(n)):return k
 def read(z):
  shown=0
+ samples=defaultdict(set)
  out=defaultdict(list)
  if sum(i.file_size for i in z.infolist())>4_000_000_000:raise ValueError("archive size")
  for f in z.infolist():
@@ -54,9 +57,14 @@ def read(z):
     if len(row)!=7 or not re.fullmatch(r"\d+(?:\.\d{1,2})?",row[5]):continue
     v=float(row[5])
     if not .1<=v<=45:continue
+    n=row[2].lower()
+    for word in ('домати','морков','краставиц','ябълк','банан','леща','чушки','киноа','скир','овесени','олио','котидж','картоф','пиле','яйца','ориз','броколи','зехтин','орех'):
+     if word in n and len(samples[word])<5:samples[word].add((n[:80],row[5]))
     k=match(row[2])
     if k:prices[k].add((row[3],v))
   for k,vals in prices.items():out[k].append(statistics.median(v for _,v in vals))
+ for word,vals in samples.items():print("Sample",word,sorted(vals))
+ print("Coverage",[(k,len(v)) for k,v in out.items()])
  return {k:round(statistics.median(v),2) for k,v in out.items() if len(v)>=3}
 assert match("Овесени ядки 500 г")=="овес" and not match("Овесени ядки 200 г")
 assert match("Банани 1 кг")=="банан" and not match("Сок ябълки 1 л")
@@ -68,7 +76,7 @@ def download(day):
   print("Download status",e.code,e.headers.get("Content-Type"),e.headers.get("Server"))
   if e.code==403:raise SystemExit("Public archive unavailable to this runner")
   raise
-for delay in (1,2,3):
+for delay in (1,):
  day=(now-datetime.timedelta(days=delay)).isoformat()
  try:
   with download(day) as r,tempfile.TemporaryFile() as tmp:
